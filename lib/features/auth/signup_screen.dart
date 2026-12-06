@@ -1,0 +1,203 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../../core/format.dart';
+import '../../core/icons.dart';
+import '../../core/theme.dart';
+import '../../core/widgets/common.dart';
+import '../../data/repos.dart';
+import 'auth_scaffold.dart';
+import 'social_buttons.dart';
+
+class SignUpScreen extends StatefulWidget {
+  const SignUpScreen({super.key});
+  @override
+  State<SignUpScreen> createState() => _SignUpScreenState();
+}
+
+class _SignUpScreenState extends State<SignUpScreen> {
+  final _email = TextEditingController();
+  final _user = TextEditingController();
+  final _pw = TextEditingController();
+  bool _show = false;
+  bool _loading = false;
+  String? _err;
+  String? _userErr;
+  bool? _userOk;
+  Timer? _deb;
+
+  @override
+  void dispose() {
+    _deb?.cancel();
+    _email.dispose();
+    _user.dispose();
+    _pw.dispose();
+    super.dispose();
+  }
+
+  void _onUser(String v) {
+    _deb?.cancel();
+    final u = v.trim().toLowerCase();
+    setState(() {
+      _userOk = null;
+      _userErr = null;
+    });
+    if (u.isEmpty) return;
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u)) {
+      setState(() => _userErr = '3-20 characters: a-z, 0-9 and _ only');
+      return;
+    }
+    _deb = Timer(const Duration(milliseconds: 450), () async {
+      try {
+        final ok = await AuthRepo().usernameAvailable(u);
+        if (!mounted || _user.text.trim().toLowerCase() != u) return;
+        setState(() {
+          _userOk = ok;
+          _userErr = ok ? null : 'This username is taken';
+        });
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _signup() async {
+    final email = _email.text.trim();
+    final u = _user.text.trim().toLowerCase();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() => _err = 'Enter a valid email address.');
+      return;
+    }
+    if (!RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(u) || _userOk == false) {
+      setState(() => _err = 'Choose a valid, available username.');
+      return;
+    }
+    if (_pw.text.length < 6) {
+      setState(() => _err = 'Password must be at least 6 characters.');
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _loading = true;
+      _err = null;
+    });
+    try {
+      final hasSession = await AuthRepo().signUp(email, _pw.text, u);
+      if (!hasSession && mounted) context.go('/check-email?email=${Uri.encodeComponent(email)}');
+    } catch (e) {
+      if (mounted) setState(() => _err = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AuthScaffold(
+      title: 'Create account',
+      subtitle: 'Join Veloure in a minute.',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          VField(
+            controller: _email,
+            hint: 'Email',
+            prefix: const Icon(VI.mail, size: 20, color: V.muted),
+            keyboard: TextInputType.emailAddress,
+            action: TextInputAction.next,
+          ),
+          const SizedBox(height: 12),
+          VField(
+            controller: _user,
+            hint: 'Username',
+            prefix: const Icon(VI.user, size: 20, color: V.muted),
+            action: TextInputAction.next,
+            onChanged: _onUser,
+            error: _userErr,
+            suffix: _userOk == true ? const Icon(VI.check, size: 20, color: V.maroon) : null,
+          ),
+          const SizedBox(height: 12),
+          VField(
+            controller: _pw,
+            hint: 'Password (min 6)',
+            obscure: !_show,
+            prefix: const Icon(VI.lock, size: 20, color: V.muted),
+            action: TextInputAction.done,
+            onSubmitted: (_) => _signup(),
+            suffix: GestureDetector(
+              onTap: () => setState(() => _show = !_show),
+              child: Icon(_show ? VI.eyeOff : VI.eye, size: 20, color: V.muted),
+            ),
+          ),
+          const SizedBox(height: 14),
+          if (_err != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(_err!, textAlign: TextAlign.center, style: ts(11.5, color: V.maroon)),
+            ),
+          PillButton('SIGN UP', loading: _loading, onPressed: _signup),
+          const SizedBox(height: 10),
+          Text.rich(
+            TextSpan(style: ts(10.5, w: FontWeight.w300, color: V.muted, h: 1.5), children: [
+              const TextSpan(text: 'By signing up you agree to our '),
+              TextSpan(
+                  text: 'Terms',
+                  style: ts(10.5, w: FontWeight.w500, color: V.maroon),
+                  ),
+              const TextSpan(text: ' and '),
+              TextSpan(text: 'Privacy Policy', style: ts(10.5, w: FontWeight.w500, color: V.maroon)),
+              const TextSpan(text: '.'),
+            ]),
+            textAlign: TextAlign.center,
+          ),
+          const OrDivider(),
+          const SocialButtons(),
+          const SizedBox(height: 22),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('Already have an account?', style: ts(12, w: FontWeight.w300, color: V.muted)),
+              TextLink('LOG IN', onTap: () => context.go('/login')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CheckEmailScreen extends StatefulWidget {
+  final String email;
+  const CheckEmailScreen({super.key, required this.email});
+  @override
+  State<CheckEmailScreen> createState() => _CheckEmailScreenState();
+}
+
+class _CheckEmailScreenState extends State<CheckEmailScreen> {
+  bool _sending = false;
+  Future<void> _resend() async {
+    setState(() => _sending = true);
+    try {
+      await AuthRepo().resendConfirmation(widget.email);
+      if (mounted) toast(context, 'Email sent again.');
+    } catch (e) {
+      if (mounted) toast(context, friendlyError(e), error: true);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AuthScaffold(
+      title: 'Check your email',
+      subtitle: 'We sent a confirmation link to\n${widget.email}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PillButton('RESEND EMAIL', loading: _sending, outline: true, onPressed: _resend),
+          const SizedBox(height: 14),
+          Center(child: TextLink('BACK TO LOG IN', onTap: () => context.go('/login'))),
+        ],
+      ),
+    );
+  }
+}
